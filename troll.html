@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Imagem + Links únicos</title>
+<style>
+  :root { --bg:#000; --accent:#1e88e5; --danger:#e53935; --muted:#cfcfcf; }
+  html,body{height:100%;margin:0;background:var(--bg);color:#fff;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial;}
+  .wrap{min-height:100%;display:flex;flex-direction:column;align-items:center;padding:18px;box-sizing:border-box;}
+  .card{width:100%;max-width:520px}
+  img.main{width:100%;height:auto;border-radius:10px;display:block;margin-bottom:14px}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .btn{padding:10px 12px;border-radius:10px;border:0;font-weight:600;cursor:pointer}
+  .btn.primary{background:var(--accent);color:#fff}
+  .btn.ghost{background:transparent;border:1px solid rgba(255,255,255,0.08);color:var(--muted)}
+  .big{padding:14px 16px;font-size:16px}
+  .note{color:var(--muted);font-size:13px;margin-top:8px}
+  .linksList{margin-top:12px;background:rgba(255,255,255,0.02);padding:10px;border-radius:8px;max-height:240px;overflow:auto}
+  .linkItem{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+  .linkText{flex:1;font-size:13px;color:#dcdcdc;word-break:break-all}
+  .small{font-size:12px;color:var(--muted)}
+  input.copyField{width:100%;padding:8px;border-radius:8px;border:0;background:rgba(255,255,255,0.03);color:#fff}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <img id="mainImage" class="main" src="troll.jpg" alt="Imagem" />
+      <div id="playerArea" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="controls">
+          <button id="genLinkBtn" class="btn primary big">Gerar link único</button>
+          <button id="clearBtn" class="btn ghost">Limpar links</button>
+        </div>
+
+        <div id="autoplayArea">
+          <button id="playButton" class="btn primary big hidden" aria-label="Tocar som">Tocar som (15s)</button>
+          <div id="status" class="note">Tentando reproduzir automaticamente quando possível...</div>
+        </div>
+
+        <div class="note small">Links gerados ficam salvos apenas no seu navegador (localStorage). Para enviar para outra pessoa, copie o link e mande por mensagem. O visitante pode precisar tocar para autorizar o som.</div>
+
+        <div class="linksList" id="linksList"></div>
+
+        <div style="margin-top:12px;">
+          <label class="small">Link atual (para enviar):</label>
+          <input id="currentLink" class="copyField" readonly />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- YouTube IFrame API -->
+  <script>
+    // ---------- CONFIG ----------
+    const YT_VIDEO_ID = 'K9vvIKWU480';
+    const PLAY_DURATION_MS = 15000;
+    // ----------------------------
+
+    // --- YouTube API loader ---
+    (function(){
+      const s=document.createElement('script');
+      s.src="https://www.youtube.com/iframe_api";
+      document.head.appendChild(s);
+    })();
+
+    let player = null;
+    let stopTimeout = null;
+
+    // Quando API pronta, cria player invisível
+    function onYouTubeIframeAPIReady(){
+      const d = document.createElement('div');
+      d.id = 'yt-player';
+      d.style.position='fixed';
+      d.style.left='-9999px';
+      document.body.appendChild(d);
+
+      player = new YT.Player('yt-player',{
+        height:'1', width:'1', videoId: YT_VIDEO_ID,
+        playerVars: {autoplay:0,controls:0,rel:0,modestbranding:1,playsinline:1},
+        events: { onReady: ()=>{ tryAutoplay(); }, onStateChange: onPlayerStateChange }
+      });
+    }
+    window.onYouTubeIframeAPIReady = onYouTubeIframeAPIReady;
+
+    function onPlayerStateChange(e){
+      if(e.data === YT.PlayerState.PLAYING){
+        try{ player.setVolume(100); }catch(e){}
+        if(stopTimeout) clearTimeout(stopTimeout);
+        stopTimeout = setTimeout(()=>{ try{player.pauseVideo();}catch(e){} updateStatus('Reprodução finalizada (15s).'); }, PLAY_DURATION_MS);
+      }
+      if(e.data === YT.PlayerState.PAUSED || e.data === YT.PlayerState.ENDED){
+        if(stopTimeout){clearTimeout(stopTimeout); stopTimeout = null;}
+      }
+    }
+
+    // --- Autoplay attempt with fallback ---
+    function tryAutoplay(){
+      updateStatus('Tentando reproduzir automaticamente...');
+      hidePlayButton();
+      try{
+        player.seekTo(0);
+        player.playVideo();
+      }catch(e){ /*ignore*/ }
+      setTimeout(()=>{
+        let state = null;
+        try{ state = player.getPlayerState(); }catch(e){ state = null; }
+        if(state === YT.PlayerState.PLAYING){
+          updateStatus('Reproduzido automaticamente.');
+        } else {
+          updateStatus('Autoplay bloqueado. Toque no botão para ouvir (15s).');
+          showPlayButton();
+          try{ player.pauseVideo(); }catch(e){}
+        }
+      }, 700);
+    }
+
+    function showPlayButton(){ document.getElementById('playButton').classList.remove('hidden'); }
+    function hidePlayButton(){ document.getElementById('playButton').classList.add('hidden'); }
+    function updateStatus(txt){ document.getElementById('status').textContent = txt; }
+
+    function userPlay(){
+      updateStatus('Reproduzindo... (15s)');
+      hidePlayButton();
+      try{ player.seekTo(0); player.playVideo(); }catch(e){ updateStatus('Erro ao reproduzir: ' + e); showPlayButton(); }
+    }
+
+    // --- Link generation / storage ---
+    const LINKS_KEY = 'generated_links_v1';
+
+    function makeToken(){
+      // token: base36 of timestamp + random
+      return (Date.now().toString(36) + Math.random().toString(36).slice(2,8));
+    }
+
+    function buildLink(token){
+      // usa origin + pathname para gerar links relativos ao local do arquivo/hospedagem
+      const base = window.location.origin + window.location.pathname;
+      const url = new URL(base);
+      url.searchParams.set('play', token);
+      return url.toString();
+    }
+
+    function saveLink(token){
+      const arr = loadLinks();
+      arr.unshift({token: token, created: Date.now()});
+      localStorage.setItem(LINKS_KEY, JSON.stringify(arr.slice(0,200)));
+      renderLinks();
+    }
+
+    function loadLinks(){
+      try{
+        const raw = localStorage.getItem(LINKS_KEY);
+        if(!raw) return [];
+        return JSON.parse(raw);
+      }catch(e){ return []; }
+    }
+
+    function clearLinks(){
+      localStorage.removeItem(LINKS_KEY);
+      renderLinks();
+    }
+
+    // renderiza a lista de links
+    function renderLinks(){
+      const container = document.getElementById('linksList');
+      container.innerHTML = '';
+      const arr = loadLinks();
+      if(arr.length === 0){
+        container.innerHTML = '<div class="small" style="padding:6px">Nenhum link gerado ainda.</div>';
+        return;
+      }
+      arr.forEach(item=>{
+        const div = document.createElement('div');
+        div.className = 'linkItem';
+        const aText = document.createElement('div');
+        aText.className = 'linkText';
+        const full = buildLink(item.token);
+        aText.textContent = full;
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'btn ghost';
+        copyBtn.textContent = 'Copiar';
+        copyBtn.addEventListener('click', ()=>{ navigator.clipboard.writeText(full).then(()=>copyBtn.textContent='Copiado!'); });
+
+        const openBtn = document.createElement('button');
+        openBtn.className = 'btn primary';
+        openBtn.textContent = 'Abrir';
+        openBtn.addEventListener('click', ()=>{ window.open(full, '_blank'); });
+
+        div.appendChild(aText);
+        div.appendChild(copyBtn);
+        div.appendChild(openBtn);
+        container.appendChild(div);
+      });
+    }
+
+    // Se a URL atual tem ?play=token, mostramos instruções para o visitante tocar
+    function handleIncomingPlayParam(){
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('play');
+      if(token){
+        // indicamos que chegou via link
+        updateStatus('Link identificado: ' + token + ' — toque para reproduzir (se necessário).');
+        showPlayButton();
+        document.getElementById('currentLink').value = window.location.href;
+      } else {
+        document.getElementById('currentLink').value = window.location.href;
+      }
+    }
+
+    // --- DOM events ---
+    document.addEventListener('DOMContentLoaded', ()=>{
+      document.getElementById('genLinkBtn').addEventListener('click', ()=>{
+        const token = makeToken();
+        saveLink(token);
+        // atualiza input com último link
+        document.getElementById('currentLink').value = buildLink(token);
+        // copia automaticamente ao gerar
+        navigator.clipboard.writeText(buildLink(token)).catch(()=>{});
+      });
+
+      document.getElementById('clearBtn').addEventListener('click', ()=>{
+        if(confirm('Apagar todos os links salvos localmente?')) clearLinks();
+      });
+
+      document.getElementById('playButton').addEventListener('click', ()=>userPlay());
+
+      renderLinks();
+      handleIncomingPlayParam();
+    });
+
+    // expõe onYouTubeIframeAPIReady global (requisito da API)
+    // (já atribuído acima)
+
+  </script>
+</body>
+</html>
